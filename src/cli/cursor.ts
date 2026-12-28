@@ -4,7 +4,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 
 export const CURSOR_HOOKS: { event: string; timeout: number }[] = [
   { event: 'sessionStart', timeout: 30 },
@@ -48,7 +48,7 @@ export const isOurHook = (h: HookEntry) => typeof h?.command === 'string' && OUR
 
 /** Cursor runs hook commands through PowerShell on Windows and sh elsewhere. */
 export function hookCommand(t: Pick<CursorTarget, 'nodePath' | 'runtimeDir' | 'platform'>, event: string): string {
-  const hook = join(t.runtimeDir, 'hook.mjs');
+  const hook = (t.platform === 'win32' ? win32 : posix).join(t.runtimeDir, 'hook.mjs');
   const call = `"${t.nodePath}" "${hook}" cursor ${event}`;
   return t.platform === 'win32' ? `& ${call}` : call;
 }

@@ -107,5 +107,13 @@ export function projectFromCwd(cwd: string | undefined): string {
   return basename(cwd.replace(/[\\/]+$/, '')) || 'default';
 }
 
+/**
+ * The workspace a tool server was started for. Editors that start it elsewhere
+ * name the workspace in an environment variable.
+ */
+export function projectCwd(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): string {
+  return env.CLAUDE_PROJECT_DIR || env.CURSOR_PROJECT_DIR || env.GEMINI_PROJECT_DIR || cwd;
+}
+
 /** Set on the model subprocess so our own hooks don't record the compression call. */
 export const DISABLE_ENV = 'PACE_MEM_DISABLED';
