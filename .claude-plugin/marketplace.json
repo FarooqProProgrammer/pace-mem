@@ -5,8 +5,8 @@
     "email": "team-mern@jumppace.com"
   },
   "metadata": {
-    "description": "JumpPace plugins for Claude Code",
-    "version": "0.1.0"
+    "description": "JumpPace plugins for coding agents",
+    "version": "0.2.0"
   },
   "plugins": [
     {

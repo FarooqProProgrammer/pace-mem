@@ -36481,11 +36481,6 @@ var StdioServerTransport = class {
 // src/shared/types.ts
 var OBSERVATION_TYPES = ["decision", "bugfix", "feature", "refactor", "discovery", "change"];
 
-// src/shared/worker-client.ts
-import { spawn } from "node:child_process";
-import { openSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 // src/shared/config.ts
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -36515,6 +36510,7 @@ var DEFAULTS = {
   contextObservations: 40,
   contextSummaries: 3,
   redactSecrets: true,
+  saveReminder: true,
   skipTools: DEFAULT_SKIP_TOOLS,
   maxPayloadBytes: 16e3
 };
@@ -36550,8 +36546,15 @@ function loadSettings() {
 function workerUrl(path = "") {
   return `http://127.0.0.1:${loadSettings().port}${path}`;
 }
+function projectCwd(env = process.env, cwd = process.cwd()) {
+  const named = env.CLAUDE_PROJECT_DIR || env.CURSOR_PROJECT_DIR || env.GEMINI_PROJECT_DIR;
+  return named || (cwd === homedir() || cwd === "/" ? void 0 : cwd);
+}
 
 // src/shared/worker-client.ts
+import { spawn } from "node:child_process";
+import { openSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 async function request(path, init = {}) {
   return fetch(workerUrl(path), {
     method: init.method ?? (init.body === void 0 ? "GET" : "POST"),
@@ -36591,7 +36594,7 @@ async function ensureWorker(waitMs = 8e3) {
 }
 
 // src/mcp/server.ts
-var server = new McpServer({ name: "pace-mem", version: "0.1.0" });
+var server = new McpServer({ name: "pace-mem", version: "0.2.0" });
 async function call(path, body) {
   try {
     if (!await ensureWorker(5e3)) throw new Error("the pace-mem worker is not running and could not be started");
@@ -36681,7 +36684,7 @@ server.registerTool(
     },
     annotations: { readOnlyHint: false, idempotentHint: false }
   },
-  (args) => call("/api/memory/save", args)
+  (args) => call("/api/memory/save", { cwd: projectCwd(), ...args })
 );
 server.registerTool(
   "save_summary",
@@ -36699,6 +36702,6 @@ server.registerTool(
     },
     annotations: { readOnlyHint: false, idempotentHint: false }
   },
-  (args) => call("/api/memory/summary", args)
+  (args) => call("/api/memory/summary", { cwd: projectCwd(), ...args })
 );
 await server.connect(new StdioServerTransport());

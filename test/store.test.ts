@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { projectCwd } from '../src/shared/config.js';
 import { describe, expect, it } from 'vitest';
 import { Store, toFtsQuery, type ObservationInput } from '../src/db/store.js';
@@ -121,5 +122,6 @@ describe('projectCwd', () => {
     expect(projectCwd({ CLAUDE_PROJECT_DIR: '/w/shop' }, '/home/a')).toBe('/w/shop');
     expect(projectCwd({ CURSOR_PROJECT_DIR: '/w/web' }, '/home/a')).toBe('/w/web');
     expect(projectCwd({}, '/w/api')).toBe('/w/api');
+    expect(projectCwd({}, homedir())).toBeUndefined();
   });
 });

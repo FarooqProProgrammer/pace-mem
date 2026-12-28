@@ -5,7 +5,7 @@ description: Search and update pace-mem's record of past sessions. Use when the 
 
 # Searching and saving with pace-mem
 
-pace-mem stores compressed observations of earlier sessions. Nothing is written automatically: you must save durable knowledge yourself. Use the MCP tools in this order:
+pace-mem stores observations of earlier sessions. Nothing is written automatically: you must save durable knowledge yourself. Use the MCP tools in this order:
 
 1. **`search`**: `query` with a few distinctive words, optionally `project`, `type` (`decision`, `bugfix`, `feature`, `refactor`, `discovery`, `change`) or `dateStart`/`dateEnd`. Returns IDs and titles only.
 2. **`timeline`**: `anchor` set to a promising ID, to see what happened just before and after it.

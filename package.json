@@ -1,7 +1,7 @@
 {
   "name": "pace-mem",
-  "version": "0.1.0",
-  "description": "Persistent, searchable memory for Claude Code sessions",
+  "version": "0.2.0",
+  "description": "Persistent, searchable memory for coding agents",
   "private": true,
   "type": "module",
   "engines": {

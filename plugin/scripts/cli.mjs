@@ -35,6 +35,7 @@ var DEFAULTS = {
   contextObservations: 40,
   contextSummaries: 3,
   redactSecrets: true,
+  saveReminder: true,
   skipTools: DEFAULT_SKIP_TOOLS,
   maxPayloadBytes: 16e3
 };
@@ -116,7 +117,7 @@ async function ensureWorker(waitMs = 8e3) {
 // src/cli/cursor.ts
 import { copyFileSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { join as join2 } from "node:path";
+import { join as join2, posix, win32 } from "node:path";
 var CURSOR_HOOKS = [
   { event: "sessionStart", timeout: 30 },
   { event: "beforeSubmitPrompt", timeout: 10 },
@@ -129,7 +130,7 @@ var MCP_NAME = "pace-mem";
 var OUR_COMMAND = new RegExp(`hook\\.mjs"? cursor (${CURSOR_HOOKS.map((h) => h.event).join("|")})$`);
 var isOurHook = (h) => typeof h?.command === "string" && OUR_COMMAND.test(h.command.trim());
 function hookCommand(t, event) {
-  const hook = join2(t.runtimeDir, "hook.mjs");
+  const hook = (t.platform === "win32" ? win32 : posix).join(t.runtimeDir, "hook.mjs");
   const call = `"${t.nodePath}" "${hook}" cursor ${event}`;
   return t.platform === "win32" ? `& ${call}` : call;
 }

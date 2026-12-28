@@ -1,7 +1,14 @@
 {
   "name": "pace-mem",
-  "version": "0.1.0",
-  "description": "Persistent memory for Claude Code: records what each session did, compresses it into searchable observations, and brings relevant history into new sessions.",
-  "author": { "name": "JumpPace" },
-  "keywords": ["memory", "context", "search", "sqlite"]
+  "version": "0.2.0",
+  "description": "Persistent memory for coding agents: agent-written observations, searchable later, with memory skills, agents and a save reminder.",
+  "author": {
+    "name": "JumpPace"
+  },
+  "keywords": [
+    "memory",
+    "context",
+    "search",
+    "sqlite"
+  ]
 }

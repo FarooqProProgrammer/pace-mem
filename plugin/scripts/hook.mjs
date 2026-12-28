@@ -30,6 +30,7 @@ var DEFAULTS = {
   contextObservations: 40,
   contextSummaries: 3,
   redactSecrets: true,
+  saveReminder: true,
   skipTools: DEFAULT_SKIP_TOOLS,
   maxPayloadBytes: 16e3
 };
@@ -65,32 +66,12 @@ function loadSettings() {
 function workerUrl(path = "") {
   return `http://127.0.0.1:${loadSettings().port}${path}`;
 }
+var EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|StrReplace|Delete|apply_patch|replace|write_file)$/;
 function projectFromCwd(cwd) {
   if (!cwd) return "default";
   return basename(cwd.replace(/[\\/]+$/, "")) || "default";
 }
 var DISABLE_ENV = "PACE_MEM_DISABLED";
-
-// src/shared/privacy.ts
-var SECRET_KEY = String.raw`[A-Za-z0-9_]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)[A-Za-z0-9_]*`;
-var QUOTED_ASSIGNMENT = new RegExp(String.raw`\b(${SECRET_KEY})(["']?\s*[:=]\s*)(["'])([^"'\s]{6,})\3`, "gi");
-var BARE_ASSIGNMENT = new RegExp(String.raw`\b(${SECRET_KEY})(\s*[:=]\s*)([A-Za-z0-9_\-+/=!@#$%^&*~]{8,})(?=[\s;,]|$)`, "gim");
-function truncate(text, maxBytes) {
-  const bytes = Buffer.byteLength(text, "utf8");
-  if (bytes <= maxBytes) return text;
-  const cut = Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
-  return `${cut}
-\u2026[truncated: ${bytes - maxBytes} bytes]`;
-}
-function toText(value) {
-  if (value == null) return "";
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
 
 // src/shared/worker-client.ts
 import { spawn } from "node:child_process";
@@ -136,8 +117,9 @@ async function ensureWorker(waitMs = 8e3) {
 
 // src/hooks/hosts.ts
 var str = (v) => typeof v === "string" && v ? v : void 0;
+var sessionStartOutput = (context) => JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } });
 var claudeCode = {
-  event: (name) => ["session-start", "prompt", "post-tool", "stop", "session-end"].find((e) => e === name),
+  event: (name) => ["session-start", "prompt", "post-tool", "stop", "pre-compact", "session-end"].find((e) => e === name),
   normalize: (raw) => ({
     session_id: str(raw.session_id),
     cwd: str(raw.cwd),
@@ -145,9 +127,16 @@ var claudeCode = {
     tool_name: str(raw.tool_name),
     tool_input: raw.tool_input,
     tool_response: raw.tool_response,
-    tool_use_id: str(raw.tool_use_id)
+    tool_use_id: str(raw.tool_use_id),
+    continuing: raw.stop_hook_active === true,
+    codex: str(raw.turn_id) !== void 0
   }),
-  reply: (event, context) => event === "session-start" && context ? JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }) : "",
+  reply: (event, context) => {
+    if (!context) return "";
+    if (event === "session-start") return sessionStartOutput(context);
+    if (event === "stop") return JSON.stringify({ decision: "block", reason: context });
+    return event === "pre-compact" ? context : "";
+  },
   isOwnTool: (name) => name.includes("pace-mem")
 };
 var CURSOR_EVENTS = {
@@ -177,21 +166,44 @@ var cursor = {
       tool_name: str(raw.tool_name),
       tool_input: raw.tool_input,
       tool_response: raw.tool_output,
-      tool_use_id: str(raw.tool_use_id)
+      tool_use_id: str(raw.tool_use_id),
+      // Only a completed turn that no hook has continued yet may get a follow-up.
+      continuing: raw.status !== void 0 && (raw.status !== "completed" || Number(raw.loop_count) > 0)
     };
   },
   // Cursor parses stdout as JSON for every hook, so always print an object.
   reply: (event, context) => {
     if (event === "session-start") return JSON.stringify(context ? { additional_context: context } : {});
     if (event === "prompt") return JSON.stringify({ continue: true });
+    if (event === "stop" && context) return JSON.stringify({ followup_message: context });
     return "{}";
   },
   isOwnTool: (name) => OWN_MCP_TOOLS.has(name) || name.includes("pace-mem")
 };
-var HOSTS = { claude: claudeCode, cursor };
+var GEMINI_EVENTS = {
+  SessionStart: "session-start",
+  BeforeAgent: "prompt",
+  AfterTool: "post-tool",
+  AfterAgent: "stop",
+  SessionEnd: "session-end"
+};
+var gemini = {
+  event: (name) => GEMINI_EVENTS[name],
+  normalize: (raw) => claudeCode.normalize(raw),
+  // Gemini requires JSON on stdout.
+  reply: (event, context) => {
+    if (context && event === "session-start") return sessionStartOutput(context);
+    if (context && event === "stop") return JSON.stringify({ decision: "deny", reason: context });
+    return "{}";
+  },
+  // Gemini names MCP tools `mcp_<server>_<tool>`.
+  isOwnTool: (name) => name.includes("pace-mem")
+};
+var HOSTS = { claude: claudeCode, cursor, gemini };
 
 // src/hooks/hook.ts
-var MAX_FIELD = 256e3;
+var REMINDER = "pace-mem: files changed in this session and nothing has been saved since. If you decided or learned something a future session should know, call save_memory (and save_summary after a substantial request), then finish. If nothing is worth keeping, just finish.";
+var BEFORE_COMPACT = "pace-mem: in the summary, list the decisions, fixes and discoveries from this session that were not yet saved, and say that they should be saved with the pace-mem save_memory tool.";
 async function readStdin() {
   const chunks = [];
   for await (const c of process.stdin) chunks.push(c);
@@ -202,35 +214,36 @@ async function send(path, body) {
   if (!await isHealthy(300)) {
     if (!await ensureWorker(3e3)) return;
   }
-  await request(path, { body, timeoutMs: 2e3 }).catch(() => void 0);
+  try {
+    const res = await request(path, { body, timeoutMs: 2e3 });
+    return res.ok ? await res.json() : void 0;
+  } catch {
+    return;
+  }
 }
 async function run(event, i, host) {
+  if (event === "session-start") {
+    if (!await ensureWorker()) return;
+    const project = projectFromCwd(i.cwd);
+    const res = await request(`/api/context?project=${encodeURIComponent(project)}`, { timeoutMs: 5e3 });
+    return res.ok ? await res.text() || void 0 : void 0;
+  }
+  if (!i.session_id) return;
+  const session = { session_id: i.session_id, cwd: i.cwd };
   switch (event) {
-    case "session-start": {
-      if (!await ensureWorker()) return;
-      const project = projectFromCwd(i.cwd);
-      const res = await request(`/api/context?project=${encodeURIComponent(project)}`, { timeoutMs: 5e3 });
-      return res.ok ? await res.text() || void 0 : void 0;
-    }
     case "prompt":
-      if (!i.session_id) return;
-      return void await send("/api/sessions/prompt", { session_id: i.session_id, cwd: i.cwd, prompt: i.prompt });
+      return void await send("/api/sessions/prompt", { ...session, prompt: i.prompt });
     case "post-tool":
-      if (!i.session_id || !i.tool_name || host.isOwnTool(i.tool_name)) return;
-      return void await send("/api/events", {
-        session_id: i.session_id,
-        cwd: i.cwd,
-        tool_name: i.tool_name,
-        tool_use_id: i.tool_use_id,
-        tool_input: truncate(toText(i.tool_input), MAX_FIELD),
-        tool_response: truncate(toText(i.tool_response), MAX_FIELD)
-      });
+      if (!i.tool_name || host.isOwnTool(i.tool_name) || !EDIT_TOOLS.test(i.tool_name)) return;
+      return void await send("/api/events", { ...session, tool_name: i.tool_name });
     case "stop":
-      if (!i.session_id) return;
-      return void await send("/api/sessions/summarize", { session_id: i.session_id, cwd: i.cwd });
+      if (i.continuing) return;
+      return (await send("/api/sessions/stop", session))?.remind ? REMINDER : void 0;
+    case "pre-compact":
+      if (i.codex) return;
+      return (await send("/api/sessions/compact", session))?.unsaved ? BEFORE_COMPACT : void 0;
     case "session-end":
-      if (!i.session_id) return;
-      return void await send("/api/sessions/end", { session_id: i.session_id, cwd: i.cwd });
+      return void await send("/api/sessions/end", session);
   }
 }
 async function main() {

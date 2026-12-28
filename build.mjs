@@ -1,6 +1,7 @@
 // Bundles each entry point into a self-contained ESM file under plugin/scripts,
 // so the installed plugin needs no `npm install`.
 import { build } from 'esbuild';
+import { buildPackages } from './scripts/package.mjs';
 
 const entries = {
   hook: 'src/hooks/hook.ts',
@@ -26,4 +27,5 @@ await Promise.all(
     }),
   ),
 );
+buildPackages();
 console.log('built:', Object.keys(entries).map((n) => `plugin/scripts/${n}.mjs`).join(', '));

@@ -9,7 +9,7 @@ import { OBSERVATION_TYPES } from '../shared/types.js';
 import { projectCwd } from '../shared/config.js';
 import { ensureWorker, request } from '../shared/worker-client.js';
 
-const server = new McpServer({ name: 'pace-mem', version: '0.1.0' });
+const server = new McpServer({ name: 'pace-mem', version: '0.2.0' });
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
