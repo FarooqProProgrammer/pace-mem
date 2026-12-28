@@ -12,7 +12,7 @@ import { rmSync, writeFileSync as writeFileSync3 } from "node:fs";
 // src/shared/config.ts
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 var DEFAULT_SKIP_TOOLS = [
   "TodoWrite",
   "TodoRead",
@@ -5578,7 +5578,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve) {
+function isRecursive(inst, stack, resolve2) {
   const cached3 = recursive.get(inst);
   if (cached3 !== void 0)
     return cached3 ? PROVEN : NONE;
@@ -5588,7 +5588,7 @@ function isRecursive(inst, stack, resolve) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve);
+      const answer = isRecursive(child, stack, resolve2);
       if (answer > result)
         result = answer;
     }
@@ -5599,7 +5599,7 @@ function isRecursive(inst, stack, resolve) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve2) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -5663,7 +5663,7 @@ function isRecursive(inst, stack, resolve) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -21714,7 +21714,7 @@ data: ${JSON.stringify(data)}
 var STREAMING = /* @__PURE__ */ Symbol("streaming");
 var MAX_BODY = 2 * 1024 * 1024;
 function readJson2(req) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve2, reject) => {
     let size = 0;
     const chunks = [];
     req.on("data", (c) => {
@@ -21727,7 +21727,7 @@ function readJson2(req) {
     req.on("end", () => {
       try {
         const v = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
-        resolve(v && typeof v === "object" && !Array.isArray(v) ? v : {});
+        resolve2(v && typeof v === "object" && !Array.isArray(v) ? v : {});
       } catch {
         reject(new HttpError(400, "invalid JSON"));
       }

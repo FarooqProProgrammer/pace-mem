@@ -123,5 +123,7 @@ describe('projectCwd', () => {
     expect(projectCwd({ CURSOR_PROJECT_DIR: '/w/web' }, '/home/a')).toBe('/w/web');
     expect(projectCwd({}, '/w/api')).toBe('/w/api');
     expect(projectCwd({}, homedir())).toBeUndefined();
+    // Codex starts the server inside the installed plugin, which is not a project.
+    expect(projectCwd({}, '/cache/pace-mem/0.2.0', '/cache/pace-mem/0.2.0/')).toBeUndefined();
   });
 });

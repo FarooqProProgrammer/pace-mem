@@ -3,13 +3,13 @@ import { createRequire as __cr } from 'node:module'; const require = __cr(import
 
 // src/cli/index.ts
 import { existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
-import { join as join3, resolve } from "node:path";
+import { join as join3, resolve as resolve2 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/shared/config.ts
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 var DEFAULT_SKIP_TOOLS = [
   "TodoWrite",
   "TodoRead",
@@ -256,8 +256,8 @@ async function text(path, body) {
 }
 function cursorCommand(args) {
   const project = flag(args, "project");
-  const cursorDir = project ? join3(resolve(project), ".cursor") : userCursorDir();
-  const scope = project ? `project ${resolve(project)}` : "all Cursor projects";
+  const cursorDir = project ? join3(resolve2(project), ".cursor") : userCursorDir();
+  const scope = project ? `project ${resolve2(project)}` : "all Cursor projects";
   switch (args[0]) {
     case "install": {
       const runtimeDir = join3(dataDir(), "runtime");

@@ -13,7 +13,7 @@ describe('packages', () => {
   const version = json('package.json').version;
 
   it('carry the package version', () => {
-    for (const file of ['plugin/.claude-plugin/plugin.json', 'plugin/.cursor-plugin/plugin.json', 'gemini/gemini-extension.json']) {
+    for (const file of ['plugin/.claude-plugin/plugin.json', 'plugin/.cursor-plugin/plugin.json', 'plugin/.codex-plugin/plugin.json', 'gemini/gemini-extension.json']) {
       expect(json(file).version, file).toBe(version);
     }
     for (const file of ['.claude-plugin/marketplace.json', '.cursor-plugin/marketplace.json']) expect(json(file).metadata.version).toBe(version);

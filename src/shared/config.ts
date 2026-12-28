@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export type Provider = 'claude-cli' | 'anthropic';
 
@@ -117,10 +118,15 @@ export function projectFromCwd(cwd: string | undefined): string {
  * The workspace a tool server was started for. Editors that start it elsewhere
  * name the workspace in an environment variable.
  */
-export function projectCwd(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): string | undefined {
+export function projectCwd(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  installDir: string = fileURLToPath(new URL('..', import.meta.url)),
+): string | undefined {
   const named = env.CLAUDE_PROJECT_DIR || env.CURSOR_PROJECT_DIR || env.GEMINI_PROJECT_DIR;
-  // A server started in the home or root folder is not in any workspace.
-  return named || (cwd === homedir() || cwd === '/' ? undefined : cwd);
+  // A server started in the home, root or its own install folder is not in any workspace.
+  const outside = cwd === homedir() || cwd === '/' || resolve(cwd) === resolve(installDir);
+  return named || (outside ? undefined : cwd);
 }
 
 /** Set on the model subprocess so our own hooks don't record the compression call. */
