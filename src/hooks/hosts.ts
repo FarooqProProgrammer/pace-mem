@@ -4,7 +4,7 @@
  * expects on stdout.
  */
 
-export type MemEvent = 'session-start' | 'prompt' | 'post-tool' | 'stop' | 'session-end';
+export type MemEvent = 'session-start' | 'prompt' | 'post-tool' | 'stop' | 'pre-compact' | 'session-end';
 
 export interface MemInput {
   session_id?: string;
@@ -15,13 +15,17 @@ export interface MemInput {
   tool_input?: unknown;
   tool_response?: unknown;
   tool_use_id?: string;
+  /** The agent is already continuing because of a stop hook, or must not be continued. */
+  continuing?: boolean;
+  /** Sent by Codex, which shares Claude Code's hooks file. */
+  codex?: boolean;
 }
 
 export interface Host {
   /** Maps the hook name given on the command line to an internal event. */
   event(name: string): MemEvent | undefined;
   normalize(raw: Record<string, unknown>): MemInput;
-  /** What to print on stdout. `context` is set only for session-start. */
+  /** What to print on stdout. `context` is the text to give the agent: memory at session start, the save reminder at stop. */
   reply(event: MemEvent, context?: string): string;
   /** Tool calls that are pace-mem's own memory lookups. */
   isOwnTool(toolName: string): boolean;
@@ -29,8 +33,11 @@ export interface Host {
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 
+const sessionStartOutput = (context: string) =>
+  JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } });
+
 export const claudeCode: Host = {
-  event: (name) => (['session-start', 'prompt', 'post-tool', 'stop', 'session-end'] as const).find((e) => e === name),
+  event: (name) => (['session-start', 'prompt', 'post-tool', 'stop', 'pre-compact', 'session-end'] as const).find((e) => e === name),
   normalize: (raw) => ({
     session_id: str(raw.session_id),
     cwd: str(raw.cwd),
@@ -39,11 +46,16 @@ export const claudeCode: Host = {
     tool_input: raw.tool_input,
     tool_response: raw.tool_response,
     tool_use_id: str(raw.tool_use_id),
+    continuing: raw.stop_hook_active === true,
+    codex: str(raw.turn_id) !== undefined,
   }),
-  reply: (event, context) =>
-    event === 'session-start' && context
-      ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } })
-      : '',
+  reply: (event, context) => {
+    if (!context) return '';
+    if (event === 'session-start') return sessionStartOutput(context);
+    if (event === 'stop') return JSON.stringify({ decision: 'block', reason: context });
+    // PreCompact stdout becomes instructions for the compaction summary.
+    return event === 'pre-compact' ? context : '';
+  },
   isOwnTool: (name) => name.includes('pace-mem'),
 };
 
@@ -78,15 +90,39 @@ export const cursor: Host = {
       tool_input: raw.tool_input,
       tool_response: raw.tool_output,
       tool_use_id: str(raw.tool_use_id),
+      // Only a completed turn that no hook has continued yet may get a follow-up.
+      continuing: raw.status !== undefined && (raw.status !== 'completed' || Number(raw.loop_count) > 0),
     };
   },
   // Cursor parses stdout as JSON for every hook, so always print an object.
   reply: (event, context) => {
     if (event === 'session-start') return JSON.stringify(context ? { additional_context: context } : {});
     if (event === 'prompt') return JSON.stringify({ continue: true });
+    if (event === 'stop' && context) return JSON.stringify({ followup_message: context });
     return '{}';
   },
   isOwnTool: (name) => OWN_MCP_TOOLS.has(name) || name.includes('pace-mem'),
 };
 
-export const HOSTS: Record<string, Host> = { claude: claudeCode, cursor };
+const GEMINI_EVENTS: Record<string, MemEvent> = {
+  SessionStart: 'session-start',
+  BeforeAgent: 'prompt',
+  AfterTool: 'post-tool',
+  AfterAgent: 'stop',
+  SessionEnd: 'session-end',
+};
+
+export const gemini: Host = {
+  event: (name) => GEMINI_EVENTS[name],
+  normalize: (raw) => claudeCode.normalize(raw),
+  // Gemini requires JSON on stdout.
+  reply: (event, context) => {
+    if (context && event === 'session-start') return sessionStartOutput(context);
+    if (context && event === 'stop') return JSON.stringify({ decision: 'deny', reason: context });
+    return '{}';
+  },
+  // Gemini names MCP tools `mcp_<server>_<tool>`.
+  isOwnTool: (name) => name.includes('pace-mem'),
+};
+
+export const HOSTS: Record<string, Host> = { claude: claudeCode, cursor, gemini };

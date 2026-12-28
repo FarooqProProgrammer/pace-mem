@@ -2985,7 +2985,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve.call(this, root, ref);
+      let _sch = resolve2.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
@@ -3012,7 +3012,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve(root, ref) {
+    function resolve2(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -3842,7 +3842,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve(baseURI, relativeURI, options) {
+    function resolve2(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -4211,7 +4211,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve,
+      resolve: resolve2,
       resolveComponent,
       equal,
       serialize,
@@ -15858,7 +15858,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve) {
+function isRecursive(inst, stack, resolve2) {
   const cached3 = recursive.get(inst);
   if (cached3 !== void 0)
     return cached3 ? PROVEN : NONE;
@@ -15868,7 +15868,7 @@ function isRecursive(inst, stack, resolve) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve);
+      const answer = isRecursive(child, stack, resolve2);
       if (answer > result)
         result = answer;
     }
@@ -15879,7 +15879,7 @@ function isRecursive(inst, stack, resolve) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve2) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -15943,7 +15943,7 @@ function isRecursive(inst, stack, resolve) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -34351,7 +34351,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve) => setTimeout(resolve, pollInterval));
+        await new Promise((resolve2) => setTimeout(resolve2, pollInterval));
         options?.signal?.throwIfAborted();
       }
     } catch (error62) {
@@ -34368,7 +34368,7 @@ var Protocol = class {
    */
   request(request2, resultSchema, options) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve2, reject) => {
       const earlyReject = (error62) => {
         reject(error62);
       };
@@ -34446,7 +34446,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve(parseResult.data);
+            resolve2(parseResult.data);
           }
         } catch (error62) {
           reject(error62);
@@ -34707,12 +34707,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve2, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve, interval);
+      const timeoutId = setTimeout(resolve2, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -35803,7 +35803,7 @@ var McpServer = class {
     let task = createTaskResult.task;
     const pollInterval = task.pollInterval ?? 5e3;
     while (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
-      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      await new Promise((resolve2) => setTimeout(resolve2, pollInterval));
       const updatedTask = await extra.taskStore.getTask(taskId);
       if (!updatedTask) {
         throw new McpError(ErrorCode.InternalError, `Task ${taskId} not found during polling`);
@@ -36467,12 +36467,12 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message) {
-    return new Promise((resolve) => {
+    return new Promise((resolve2) => {
       const json2 = serializeMessage(message);
       if (this._stdout.write(json2)) {
-        resolve();
+        resolve2();
       } else {
-        this._stdout.once("drain", resolve);
+        this._stdout.once("drain", resolve2);
       }
     });
   }
@@ -36481,15 +36481,11 @@ var StdioServerTransport = class {
 // src/shared/types.ts
 var OBSERVATION_TYPES = ["decision", "bugfix", "feature", "refactor", "discovery", "change"];
 
-// src/shared/worker-client.ts
-import { spawn } from "node:child_process";
-import { openSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 // src/shared/config.ts
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 var DEFAULT_SKIP_TOOLS = [
   "TodoWrite",
   "TodoRead",
@@ -36515,6 +36511,7 @@ var DEFAULTS = {
   contextObservations: 40,
   contextSummaries: 3,
   redactSecrets: true,
+  saveReminder: true,
   skipTools: DEFAULT_SKIP_TOOLS,
   maxPayloadBytes: 16e3
 };
@@ -36550,8 +36547,16 @@ function loadSettings() {
 function workerUrl(path = "") {
   return `http://127.0.0.1:${loadSettings().port}${path}`;
 }
+function projectCwd(env = process.env, cwd = process.cwd(), installDir = fileURLToPath(new URL("..", import.meta.url))) {
+  const named = env.CLAUDE_PROJECT_DIR || env.CURSOR_PROJECT_DIR || env.GEMINI_PROJECT_DIR;
+  const outside = cwd === homedir() || cwd === "/" || resolve(cwd) === resolve(installDir);
+  return named || (outside ? void 0 : cwd);
+}
 
 // src/shared/worker-client.ts
+import { spawn } from "node:child_process";
+import { openSync } from "node:fs";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 async function request(path, init = {}) {
   return fetch(workerUrl(path), {
     method: init.method ?? (init.body === void 0 ? "GET" : "POST"),
@@ -36568,7 +36573,7 @@ async function isHealthy(timeoutMs = 1e3) {
   }
 }
 function workerScript() {
-  return fileURLToPath(new URL("./worker.mjs", import.meta.url));
+  return fileURLToPath2(new URL("./worker.mjs", import.meta.url));
 }
 function spawnWorker() {
   const out = openSync(paths.log(), "a");
@@ -36591,7 +36596,7 @@ async function ensureWorker(waitMs = 8e3) {
 }
 
 // src/mcp/server.ts
-var server = new McpServer({ name: "pace-mem", version: "0.1.0" });
+var server = new McpServer({ name: "pace-mem", version: "0.2.0" });
 async function call(path, body) {
   try {
     if (!await ensureWorker(5e3)) throw new Error("the pace-mem worker is not running and could not be started");
@@ -36681,7 +36686,7 @@ server.registerTool(
     },
     annotations: { readOnlyHint: false, idempotentHint: false }
   },
-  (args) => call("/api/memory/save", args)
+  (args) => call("/api/memory/save", { cwd: projectCwd(), ...args })
 );
 server.registerTool(
   "save_summary",
@@ -36699,6 +36704,6 @@ server.registerTool(
     },
     annotations: { readOnlyHint: false, idempotentHint: false }
   },
-  (args) => call("/api/memory/summary", args)
+  (args) => call("/api/memory/summary", { cwd: projectCwd(), ...args })
 );
 await server.connect(new StdioServerTransport());

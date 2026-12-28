@@ -98,6 +98,13 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project, started_at DESC);
 
+-- When a session last edited files and was last asked to save, for the save reminder.
+CREATE TABLE IF NOT EXISTS reminders (
+  session_id INTEGER PRIMARY KEY REFERENCES sessions(id),
+  edited_at INTEGER NOT NULL,
+  reminded_at INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS user_prompts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id INTEGER NOT NULL REFERENCES sessions(id),
@@ -284,6 +291,40 @@ export class Store {
 
   endSession(sessionId: number): void {
     this.db.prepare(`UPDATE sessions SET status = 'completed', ended_at = ? WHERE id = ?`).run(now(), sessionId);
+  }
+
+  // ── save reminder ─────────────────────────────────────────────────────
+
+  markEdited(sessionId: number, at = now()): void {
+    this.db
+      .prepare('INSERT INTO reminders (session_id, edited_at) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET edited_at = excluded.edited_at')
+      .run(sessionId, at);
+  }
+
+  /** When anything was last saved for the project. `default` holds saves that named no project. */
+  private lastSave(project: string): number {
+    return this.get<{ at: number }>(
+      `SELECT COALESCE(MAX(created_at), 0) AS at FROM (
+         SELECT created_at FROM observations WHERE project IN (?, 'default')
+         UNION ALL SELECT created_at FROM summaries WHERE project IN (?, 'default'))`,
+      project,
+      project,
+    )!.at;
+  }
+
+  /** Whether files were edited since anything was saved. */
+  unsavedEdits(sessionId: number, project: string): boolean {
+    const row = this.get<{ edited_at: number }>('SELECT edited_at FROM reminders WHERE session_id = ?', sessionId);
+    return !!row && row.edited_at > this.lastSave(project);
+  }
+
+  /** True at most once until something is saved again. */
+  takeReminder(sessionId: number, project: string): boolean {
+    if (!this.unsavedEdits(sessionId, project)) return false;
+    const res = this.db
+      .prepare('UPDATE reminders SET reminded_at = ? WHERE session_id = ? AND (reminded_at IS NULL OR reminded_at < ?)')
+      .run(now(), sessionId, this.lastSave(project));
+    return res.changes > 0;
   }
 
   // ── tool event queue ──────────────────────────────────────────────────
@@ -496,6 +537,7 @@ export class Store {
       this.db.prepare('DELETE FROM summaries WHERE project = ?').run(project);
       this.db.prepare('DELETE FROM tool_events WHERE project = ?').run(project);
       this.db.prepare('DELETE FROM user_prompts WHERE project = ?').run(project);
+      this.db.prepare('DELETE FROM reminders WHERE session_id IN (SELECT id FROM sessions WHERE project = ?)').run(project);
       this.db.prepare('DELETE FROM sessions WHERE project = ?').run(project);
       return removed;
     });

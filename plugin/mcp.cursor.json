@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "pace-mem": {
+      "command": "node",
+      "args": [
+        "${CURSOR_PLUGIN_ROOT}/scripts/mcp.mjs"
+      ]
+    }
+  }
+}

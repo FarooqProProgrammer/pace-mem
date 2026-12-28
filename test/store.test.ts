@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { projectCwd } from '../src/shared/config.js';
 import { describe, expect, it } from 'vitest';
 import { Store, toFtsQuery, type ObservationInput } from '../src/db/store.js';
 
@@ -112,5 +114,16 @@ describe('Store', () => {
     obs(s, sess.id, { project: 'other', title: 'elsewhere' });
     expect(s.timeline(ids[3], 2, 2).map((r) => r.id)).toEqual(ids.slice(1, 6));
     expect(s.timeline(9999, 2, 2)).toEqual([]);
+  });
+});
+
+describe('projectCwd', () => {
+  it('prefers the editor workspace over the server process directory', () => {
+    expect(projectCwd({ CLAUDE_PROJECT_DIR: '/w/shop' }, '/home/a')).toBe('/w/shop');
+    expect(projectCwd({ CURSOR_PROJECT_DIR: '/w/web' }, '/home/a')).toBe('/w/web');
+    expect(projectCwd({}, '/w/api')).toBe('/w/api');
+    expect(projectCwd({}, homedir())).toBeUndefined();
+    // Codex starts the server inside the installed plugin, which is not a project.
+    expect(projectCwd({}, '/cache/pace-mem/0.2.0', '/cache/pace-mem/0.2.0/')).toBeUndefined();
   });
 });

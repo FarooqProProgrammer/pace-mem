@@ -3,13 +3,13 @@ import { createRequire as __cr } from 'node:module'; const require = __cr(import
 
 // src/cli/index.ts
 import { existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
-import { join as join3, resolve } from "node:path";
+import { join as join3, resolve as resolve3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/shared/config.ts
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 var DEFAULT_SKIP_TOOLS = [
   "TodoWrite",
   "TodoRead",
@@ -35,6 +35,7 @@ var DEFAULTS = {
   contextObservations: 40,
   contextSummaries: 3,
   redactSecrets: true,
+  saveReminder: true,
   skipTools: DEFAULT_SKIP_TOOLS,
   maxPayloadBytes: 16e3
 };
@@ -114,9 +115,9 @@ async function ensureWorker(waitMs = 8e3) {
 }
 
 // src/cli/cursor.ts
-import { copyFileSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync2, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { join as join2 } from "node:path";
+import { dirname, join as join2, posix, resolve as resolve2, win32 } from "node:path";
 var CURSOR_HOOKS = [
   { event: "sessionStart", timeout: 30 },
   { event: "beforeSubmitPrompt", timeout: 10 },
@@ -129,7 +130,7 @@ var MCP_NAME = "pace-mem";
 var OUR_COMMAND = new RegExp(`hook\\.mjs"? cursor (${CURSOR_HOOKS.map((h) => h.event).join("|")})$`);
 var isOurHook = (h) => typeof h?.command === "string" && OUR_COMMAND.test(h.command.trim());
 function hookCommand(t, event) {
-  const hook = join2(t.runtimeDir, "hook.mjs");
+  const hook = (t.platform === "win32" ? win32 : posix).join(t.runtimeDir, "hook.mjs");
   const call = `"${t.nodePath}" "${hook}" cursor ${event}`;
   return t.platform === "win32" ? `& ${call}` : call;
 }
@@ -184,6 +185,41 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}
 `);
 }
+var OWNED_LIST = ".pace-mem-files.json";
+function contentFiles(dir) {
+  return ["skills", "agents"].flatMap(
+    (sub) => existsSync2(join2(dir, sub)) ? readdirSync(join2(dir, sub), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => posix.join(...join2(e.parentPath, e.name).slice(dir.length + 1).split(/[\\/]/))) : []
+  );
+}
+function copy(from, to) {
+  if (resolve2(from) === resolve2(to)) return;
+  mkdirSync2(dirname(to), { recursive: true });
+  copyFileSync(from, to);
+}
+function installContent(t) {
+  const source = [resolve2(t.sourceDir, ".."), resolve2(t.sourceDir)].find((d) => existsSync2(join2(d, "skills")));
+  if (!source) return;
+  const listPath = join2(t.cursorDir, OWNED_LIST);
+  const owned = new Set(readJson(listPath).files ?? []);
+  for (const file of contentFiles(source)) {
+    copy(join2(source, file), join2(t.runtimeDir, file));
+    const to = join2(t.cursorDir, file);
+    if (existsSync2(to) && !owned.has(file)) continue;
+    copy(join2(source, file), to);
+    owned.add(file);
+  }
+  writeFileSync(listPath, `${JSON.stringify({ files: [...owned] }, null, 2)}
+`);
+}
+function uninstallContent(cursorDir) {
+  const listPath = join2(cursorDir, OWNED_LIST);
+  for (const file of readJson(listPath).files ?? []) {
+    rmSync(join2(cursorDir, file), { force: true });
+    const dir = dirname(join2(cursorDir, file));
+    if (existsSync2(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
+  }
+  rmSync(listPath, { force: true });
+}
 function installCursor(t) {
   const hooksPath = join2(t.cursorDir, "hooks.json");
   const mcpPath = join2(t.cursorDir, "mcp.json");
@@ -198,6 +234,7 @@ function installCursor(t) {
   mkdirSync2(t.cursorDir, { recursive: true });
   writeJson(hooksPath, mergeHooks(hooks, t));
   writeJson(mcpPath, mergeMcp(mcp, t));
+  installContent(t);
   return { hooksPath, mcpPath, others: otherMemoryTools(hooks, mcp) };
 }
 function uninstallCursor(cursorDir) {
@@ -207,6 +244,7 @@ function uninstallCursor(cursorDir) {
   const mcp = readJson(mcpPath);
   if (existsSync2(hooksPath)) writeJson(hooksPath, removeHooks(hooks));
   if (existsSync2(mcpPath)) writeJson(mcpPath, removeMcp(mcp));
+  uninstallContent(cursorDir);
   return { hooksPath, mcpPath };
 }
 function cursorStatus(cursorDir) {
@@ -222,7 +260,7 @@ function userCursorDir() {
 }
 
 // src/cli/index.ts
-var HELP = `pace-mem \u2014 persistent memory for Claude Code and Cursor
+var HELP = `pace-mem \u2014 persistent memory for coding agents
 
 Usage:
   pace-mem start                 Start the background worker
@@ -233,6 +271,7 @@ Usage:
   pace-mem context [project]     Print the context injected at session start
   pace-mem logs [lines]          Tail the worker log
   pace-mem viewer                Print the web viewer URL
+  pace-mem setup                 MCP config and instructions for any other agent
 
   pace-mem cursor install [--project <dir>]    Add hooks + MCP server to Cursor (all projects, or one)
   pace-mem cursor uninstall [--project <dir>]  Remove them again
@@ -255,8 +294,8 @@ async function text(path, body) {
 }
 function cursorCommand(args) {
   const project = flag(args, "project");
-  const cursorDir = project ? join3(resolve(project), ".cursor") : userCursorDir();
-  const scope = project ? `project ${resolve(project)}` : "all Cursor projects";
+  const cursorDir = project ? join3(resolve3(project), ".cursor") : userCursorDir();
+  const scope = project ? `project ${resolve3(project)}` : "all Cursor projects";
   switch (args[0]) {
     case "install": {
       const runtimeDir = join3(dataDir(), "runtime");
@@ -343,6 +382,13 @@ async function main() {
     }
     case "cursor":
       return cursorCommand(args);
+    case "setup": {
+      const mcp = fileURLToPath2(new URL("./mcp.mjs", import.meta.url));
+      console.log("Add this MCP server to your agent:\n");
+      console.log(JSON.stringify({ mcpServers: { "pace-mem": { command: process.execPath, args: [mcp] } } }, null, 2));
+      console.log("\nThen add this to the project's AGENTS.md (or your agent's rules file):\n");
+      return console.log(readFileSync3(new URL("../instructions.md", import.meta.url), "utf8"));
+    }
     case "viewer":
       return console.log(workerUrl("/"));
     default:

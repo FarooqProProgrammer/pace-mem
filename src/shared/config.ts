@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export type Provider = 'claude-cli' | 'anthropic';
 
@@ -22,6 +23,8 @@ export interface Settings {
   contextSummaries: number;
   /** Replace common secret patterns with <redacted/> before storing. */
   redactSecrets: boolean;
+  /** Ask the agent to save when files were edited and nothing was saved. */
+  saveReminder: boolean;
   /** Tools whose calls are never recorded. */
   skipTools: string[];
   /** Upper bound per tool payload (bytes) stored and sent to the model. */
@@ -59,6 +62,7 @@ export const DEFAULTS: Settings = {
   contextObservations: 40,
   contextSummaries: 3,
   redactSecrets: true,
+  saveReminder: true,
   skipTools: DEFAULT_SKIP_TOOLS,
   maxPayloadBytes: 16_000,
 };
@@ -101,10 +105,28 @@ export function workerUrl(path = ''): string {
   return `http://127.0.0.1:${loadSettings().port}${path}`;
 }
 
+/** File-editing tools: Claude Code, Cursor, Codex (`apply_patch`) and Gemini CLI. */
+export const EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|StrReplace|Delete|apply_patch|replace|write_file)$/;
+
 /** Project key for a working directory. */
 export function projectFromCwd(cwd: string | undefined): string {
   if (!cwd) return 'default';
   return basename(cwd.replace(/[\\/]+$/, '')) || 'default';
+}
+
+/**
+ * The workspace a tool server was started for. Editors that start it elsewhere
+ * name the workspace in an environment variable.
+ */
+export function projectCwd(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  installDir: string = fileURLToPath(new URL('..', import.meta.url)),
+): string | undefined {
+  const named = env.CLAUDE_PROJECT_DIR || env.CURSOR_PROJECT_DIR || env.GEMINI_PROJECT_DIR;
+  // A server started in the home, root or its own install folder is not in any workspace.
+  const outside = cwd === homedir() || cwd === '/' || resolve(cwd) === resolve(installDir);
+  return named || (outside ? undefined : cwd);
 }
 
 /** Set on the model subprocess so our own hooks don't record the compression call. */

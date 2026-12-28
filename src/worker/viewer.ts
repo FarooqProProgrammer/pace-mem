@@ -209,6 +209,11 @@ export const VIEWER_HTML = /* html */ `<!doctype html>
           <div class="hint">Replaces API keys, tokens, private keys and passwords with &lt;redacted/&gt;.</div></div>
       </div>
       <div class="row">
+        <label class="name" for="saveReminder">Save reminder</label>
+        <div><label class="switch"><input id="saveReminder" type="checkbox"><span></span></label>
+          <div class="hint">Asks the agent to save when it edited files and saved nothing.</div></div>
+      </div>
+      <div class="row">
         <label class="name" for="skipInput">Ignored tools</label>
         <div>
           <div class="chips" id="skipChips"></div>
@@ -451,6 +456,7 @@ async function loadSettings() {
 function renderSettings() {
   NUMERIC.forEach((k) => ($('#' + k).value = draft[k]));
   $('#redactSecrets').checked = !!draft.redactSecrets;
+  $('#saveReminder').checked = !!draft.saveReminder;
   renderChips(); clearErrors(); updateSavebar();
 }
 
@@ -464,7 +470,7 @@ function renderChips() {
 function diff() {
   if (!saved || !draft) return {};
   const out = {};
-  for (const k of ['redactSecrets', 'skipTools'].concat(NUMERIC)) {
+  for (const k of ['redactSecrets', 'saveReminder', 'skipTools'].concat(NUMERIC)) {
     if (JSON.stringify(draft[k]) !== JSON.stringify(saved[k])) out[k] = draft[k];
   }
   return out;
@@ -482,6 +488,7 @@ function clearErrors() { $$('[data-err]').forEach((e) => (e.textContent = '')); 
 function bindSettings() {
   NUMERIC.forEach((k) => ($('#' + k).oninput = () => { draft[k] = $('#' + k).value === '' ? NaN : Number($('#' + k).value); updateSavebar(); }));
   $('#redactSecrets').onchange = () => { draft.redactSecrets = $('#redactSecrets').checked; updateSavebar(); };
+  $('#saveReminder').onchange = () => { draft.saveReminder = $('#saveReminder').checked; updateSavebar(); };
   const addSkip = () => {
     const v = $('#skipInput').value.trim();
     if (v && !draft.skipTools.includes(v)) { draft.skipTools.push(v); renderChips(); updateSavebar(); }

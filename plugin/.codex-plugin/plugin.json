@@ -1,0 +1,11 @@
+{
+  "name": "pace-mem",
+  "version": "0.2.0",
+  "description": "Persistent memory for coding agents: agent-written observations, searchable later, with memory skills, agents and a save reminder.",
+  "author": {
+    "name": "JumpPace"
+  },
+  "keywords": ["memory", "context", "search", "sqlite"],
+  "skills": "./skills/",
+  "mcpServers": "./mcp.codex.json"
+}

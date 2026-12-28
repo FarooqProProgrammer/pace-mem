@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { DEFAULTS, dataDir, paths, projectFromCwd, type Settings } from '../shared/config.js';
+import { DEFAULTS, EDIT_TOOLS, dataDir, paths, projectFromCwd, type Settings } from '../shared/config.js';
 import { cursorStatus, installCursor, uninstallCursor, userCursorDir } from '../cli/cursor.js';
 import { sanitize, stripPrivate } from '../shared/privacy.js';
 import { OBSERVATION_TYPES, type SearchParams, type Store } from '../db/store.js';
@@ -14,7 +14,7 @@ import { fullObservation, indexTable, sessionContext, summaryBlock } from './for
 import { VIEWER_HTML } from './viewer.js';
 import { log } from './log.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 class HttpError extends Error {
   constructor(
@@ -153,17 +153,25 @@ export function createWorkerServer(store: Store, processor: Processor, settings:
       return { session_db_id: session.id, prompt_number: n };
     },
 
-    // PostToolUse: tool calls are not compressed. The agent writes memories via MCP.
+    // PostToolUse: only the fact that files were edited is kept, for the save reminder.
     'POST /api/events': ({ body }) => {
       const tool = str(body.tool_name);
       if (!tool) throw new HttpError(400, 'tool_name is required');
-      if (settings.skipTools.includes(tool) || tool.includes('pace-mem')) return { skipped: 'tool' };
-      return { skipped: 'agent-memory' };
+      if (settings.skipTools.includes(tool) || !EDIT_TOOLS.test(tool)) return { skipped: 'tool' };
+      store.markEdited(sessionFor(body).id);
+      return { recorded: true };
     },
 
-    'POST /api/sessions/summarize': ({ body }) => {
-      sessionFor(body);
-      return { ok: true };
+    // Stop: should the agent be asked to save before finishing?
+    'POST /api/sessions/stop': ({ body }) => {
+      const session = sessionFor(body);
+      return { remind: settings.saveReminder && store.takeReminder(session.id, session.project) };
+    },
+
+    // Before compaction: is there anything the summary should carry over?
+    'POST /api/sessions/compact': ({ body }) => {
+      const session = sessionFor(body);
+      return { unsaved: settings.saveReminder && store.unsavedEdits(session.id, session.project) };
     },
 
     'POST /api/memory/save': ({ body }) => {

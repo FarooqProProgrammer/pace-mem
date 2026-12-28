@@ -1,0 +1,65 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "name": "pace-mem-SessionStart",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}hook.mjs\" gemini SessionStart",
+            "timeout": 30000
+          }
+        ]
+      }
+    ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "name": "pace-mem-BeforeAgent",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}hook.mjs\" gemini BeforeAgent",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "replace|write_file",
+        "hooks": [
+          {
+            "name": "pace-mem-AfterTool",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}hook.mjs\" gemini AfterTool",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "name": "pace-mem-AfterAgent",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}hook.mjs\" gemini AfterAgent",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "name": "pace-mem-SessionEnd",
+            "type": "command",
+            "command": "node \"${extensionPath}${/}scripts${/}hook.mjs\" gemini SessionEnd",
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

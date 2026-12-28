@@ -7,12 +7,12 @@ var __export = (target, all) => {
 };
 
 // src/worker/main.ts
-import { rmSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
 
 // src/shared/config.ts
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 var DEFAULT_SKIP_TOOLS = [
   "TodoWrite",
   "TodoRead",
@@ -38,6 +38,7 @@ var DEFAULTS = {
   contextObservations: 40,
   contextSummaries: 3,
   redactSecrets: true,
+  saveReminder: true,
   skipTools: DEFAULT_SKIP_TOOLS,
   maxPayloadBytes: 16e3
 };
@@ -70,6 +71,7 @@ function loadSettings() {
   };
   return cached;
 }
+var EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|StrReplace|Delete|apply_patch|replace|write_file)$/;
 function projectFromCwd(cwd) {
   if (!cwd) return "default";
   return basename(cwd.replace(/[\\/]+$/, "")) || "default";
@@ -97,6 +99,13 @@ CREATE TABLE IF NOT EXISTS sessions (
   last_activity_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project, started_at DESC);
+
+-- When a session last edited files and was last asked to save, for the save reminder.
+CREATE TABLE IF NOT EXISTS reminders (
+  session_id INTEGER PRIMARY KEY REFERENCES sessions(id),
+  edited_at INTEGER NOT NULL,
+  reminded_at INTEGER
+);
 
 CREATE TABLE IF NOT EXISTS user_prompts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -261,6 +270,31 @@ var Store = class {
   }
   endSession(sessionId) {
     this.db.prepare(`UPDATE sessions SET status = 'completed', ended_at = ? WHERE id = ?`).run(now(), sessionId);
+  }
+  // ── save reminder ─────────────────────────────────────────────────────
+  markEdited(sessionId, at = now()) {
+    this.db.prepare("INSERT INTO reminders (session_id, edited_at) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET edited_at = excluded.edited_at").run(sessionId, at);
+  }
+  /** When anything was last saved for the project. `default` holds saves that named no project. */
+  lastSave(project) {
+    return this.get(
+      `SELECT COALESCE(MAX(created_at), 0) AS at FROM (
+         SELECT created_at FROM observations WHERE project IN (?, 'default')
+         UNION ALL SELECT created_at FROM summaries WHERE project IN (?, 'default'))`,
+      project,
+      project
+    ).at;
+  }
+  /** Whether files were edited since anything was saved. */
+  unsavedEdits(sessionId, project) {
+    const row = this.get("SELECT edited_at FROM reminders WHERE session_id = ?", sessionId);
+    return !!row && row.edited_at > this.lastSave(project);
+  }
+  /** True at most once until something is saved again. */
+  takeReminder(sessionId, project) {
+    if (!this.unsavedEdits(sessionId, project)) return false;
+    const res = this.db.prepare("UPDATE reminders SET reminded_at = ? WHERE session_id = ? AND (reminded_at IS NULL OR reminded_at < ?)").run(now(), sessionId, this.lastSave(project));
+    return res.changes > 0;
   }
   // ── tool event queue ──────────────────────────────────────────────────
   /** Returns false when the event was already recorded (hook retries are harmless). */
@@ -430,6 +464,7 @@ var Store = class {
       this.db.prepare("DELETE FROM summaries WHERE project = ?").run(project);
       this.db.prepare("DELETE FROM tool_events WHERE project = ?").run(project);
       this.db.prepare("DELETE FROM user_prompts WHERE project = ?").run(project);
+      this.db.prepare("DELETE FROM reminders WHERE session_id IN (SELECT id FROM sessions WHERE project = ?)").run(project);
       this.db.prepare("DELETE FROM sessions WHERE project = ?").run(project);
       return removed;
     });
@@ -5543,7 +5578,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve) {
+function isRecursive(inst, stack, resolve3) {
   const cached3 = recursive.get(inst);
   if (cached3 !== void 0)
     return cached3 ? PROVEN : NONE;
@@ -5553,7 +5588,7 @@ function isRecursive(inst, stack, resolve) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve);
+      const answer = isRecursive(child, stack, resolve3);
       if (answer > result)
         result = answer;
     }
@@ -5564,7 +5599,7 @@ function isRecursive(inst, stack, resolve) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -5628,7 +5663,7 @@ function isRecursive(inst, stack, resolve) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -20392,9 +20427,9 @@ import { join as join3 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/cli/cursor.ts
-import { copyFileSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync2, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { join as join2 } from "node:path";
+import { dirname, join as join2, posix, resolve as resolve2, win32 } from "node:path";
 var CURSOR_HOOKS = [
   { event: "sessionStart", timeout: 30 },
   { event: "beforeSubmitPrompt", timeout: 10 },
@@ -20407,7 +20442,7 @@ var MCP_NAME = "pace-mem";
 var OUR_COMMAND = new RegExp(`hook\\.mjs"? cursor (${CURSOR_HOOKS.map((h) => h.event).join("|")})$`);
 var isOurHook = (h) => typeof h?.command === "string" && OUR_COMMAND.test(h.command.trim());
 function hookCommand(t, event) {
-  const hook = join2(t.runtimeDir, "hook.mjs");
+  const hook = (t.platform === "win32" ? win32 : posix).join(t.runtimeDir, "hook.mjs");
   const call = `"${t.nodePath}" "${hook}" cursor ${event}`;
   return t.platform === "win32" ? `& ${call}` : call;
 }
@@ -20462,6 +20497,41 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}
 `);
 }
+var OWNED_LIST = ".pace-mem-files.json";
+function contentFiles(dir) {
+  return ["skills", "agents"].flatMap(
+    (sub) => existsSync2(join2(dir, sub)) ? readdirSync(join2(dir, sub), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => posix.join(...join2(e.parentPath, e.name).slice(dir.length + 1).split(/[\\/]/))) : []
+  );
+}
+function copy(from, to) {
+  if (resolve2(from) === resolve2(to)) return;
+  mkdirSync2(dirname(to), { recursive: true });
+  copyFileSync(from, to);
+}
+function installContent(t) {
+  const source = [resolve2(t.sourceDir, ".."), resolve2(t.sourceDir)].find((d) => existsSync2(join2(d, "skills")));
+  if (!source) return;
+  const listPath = join2(t.cursorDir, OWNED_LIST);
+  const owned = new Set(readJson(listPath).files ?? []);
+  for (const file2 of contentFiles(source)) {
+    copy(join2(source, file2), join2(t.runtimeDir, file2));
+    const to = join2(t.cursorDir, file2);
+    if (existsSync2(to) && !owned.has(file2)) continue;
+    copy(join2(source, file2), to);
+    owned.add(file2);
+  }
+  writeFileSync(listPath, `${JSON.stringify({ files: [...owned] }, null, 2)}
+`);
+}
+function uninstallContent(cursorDir) {
+  const listPath = join2(cursorDir, OWNED_LIST);
+  for (const file2 of readJson(listPath).files ?? []) {
+    rmSync(join2(cursorDir, file2), { force: true });
+    const dir = dirname(join2(cursorDir, file2));
+    if (existsSync2(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
+  }
+  rmSync(listPath, { force: true });
+}
 function installCursor(t) {
   const hooksPath = join2(t.cursorDir, "hooks.json");
   const mcpPath = join2(t.cursorDir, "mcp.json");
@@ -20476,6 +20546,7 @@ function installCursor(t) {
   mkdirSync2(t.cursorDir, { recursive: true });
   writeJson(hooksPath, mergeHooks(hooks, t));
   writeJson(mcpPath, mergeMcp(mcp, t));
+  installContent(t);
   return { hooksPath, mcpPath, others: otherMemoryTools(hooks, mcp) };
 }
 function uninstallCursor(cursorDir) {
@@ -20485,6 +20556,7 @@ function uninstallCursor(cursorDir) {
   const mcp = readJson(mcpPath);
   if (existsSync2(hooksPath)) writeJson(hooksPath, removeHooks(hooks));
   if (existsSync2(mcpPath)) writeJson(mcpPath, removeMcp(mcp));
+  uninstallContent(cursorDir);
   return { hooksPath, mcpPath };
 }
 function cursorStatus(cursorDir) {
@@ -20551,6 +20623,7 @@ var SettingsPatchSchema = external_exports.object({
   contextObservations: external_exports.number().int().min(0).max(200),
   contextSummaries: external_exports.number().int().min(0).max(20),
   redactSecrets: external_exports.boolean(),
+  saveReminder: external_exports.boolean(),
   skipTools: external_exports.array(external_exports.string().trim().min(1).max(120)).max(200),
   maxPayloadBytes: external_exports.number().int().min(1e3).max(2e5),
   port: external_exports.number().int().min(1024).max(65535)
@@ -20894,6 +20967,11 @@ var VIEWER_HTML = (
           <div class="hint">Replaces API keys, tokens, private keys and passwords with &lt;redacted/&gt;.</div></div>
       </div>
       <div class="row">
+        <label class="name" for="saveReminder">Save reminder</label>
+        <div><label class="switch"><input id="saveReminder" type="checkbox"><span></span></label>
+          <div class="hint">Asks the agent to save when it edited files and saved nothing.</div></div>
+      </div>
+      <div class="row">
         <label class="name" for="skipInput">Ignored tools</label>
         <div>
           <div class="chips" id="skipChips"></div>
@@ -21136,6 +21214,7 @@ async function loadSettings() {
 function renderSettings() {
   NUMERIC.forEach((k) => ($('#' + k).value = draft[k]));
   $('#redactSecrets').checked = !!draft.redactSecrets;
+  $('#saveReminder').checked = !!draft.saveReminder;
   renderChips(); clearErrors(); updateSavebar();
 }
 
@@ -21149,7 +21228,7 @@ function renderChips() {
 function diff() {
   if (!saved || !draft) return {};
   const out = {};
-  for (const k of ['redactSecrets', 'skipTools'].concat(NUMERIC)) {
+  for (const k of ['redactSecrets', 'saveReminder', 'skipTools'].concat(NUMERIC)) {
     if (JSON.stringify(draft[k]) !== JSON.stringify(saved[k])) out[k] = draft[k];
   }
   return out;
@@ -21167,6 +21246,7 @@ function clearErrors() { $$('[data-err]').forEach((e) => (e.textContent = '')); 
 function bindSettings() {
   NUMERIC.forEach((k) => ($('#' + k).oninput = () => { draft[k] = $('#' + k).value === '' ? NaN : Number($('#' + k).value); updateSavebar(); }));
   $('#redactSecrets').onchange = () => { draft.redactSecrets = $('#redactSecrets').checked; updateSavebar(); };
+  $('#saveReminder').onchange = () => { draft.saveReminder = $('#saveReminder').checked; updateSavebar(); };
   const addSkip = () => {
     const v = $('#skipInput').value.trim();
     if (v && !draft.skipTools.includes(v)) { draft.skipTools.push(v); renderChips(); updateSavebar(); }
@@ -21328,7 +21408,7 @@ init();
 );
 
 // src/worker/server.ts
-var VERSION = "0.1.0";
+var VERSION = "0.2.0";
 var HttpError = class extends Error {
   constructor(status, message) {
     super(message);
@@ -21443,16 +21523,23 @@ function createWorkerServer(store2, processor2, settings2) {
       const n = store2.addPrompt(session.id, session.project, clean(prompt));
       return { session_db_id: session.id, prompt_number: n };
     },
-    // PostToolUse: tool calls are not compressed. The agent writes memories via MCP.
+    // PostToolUse: only the fact that files were edited is kept, for the save reminder.
     "POST /api/events": ({ body }) => {
       const tool = str(body.tool_name);
       if (!tool) throw new HttpError(400, "tool_name is required");
-      if (settings2.skipTools.includes(tool) || tool.includes("pace-mem")) return { skipped: "tool" };
-      return { skipped: "agent-memory" };
+      if (settings2.skipTools.includes(tool) || !EDIT_TOOLS.test(tool)) return { skipped: "tool" };
+      store2.markEdited(sessionFor(body).id);
+      return { recorded: true };
     },
-    "POST /api/sessions/summarize": ({ body }) => {
-      sessionFor(body);
-      return { ok: true };
+    // Stop: should the agent be asked to save before finishing?
+    "POST /api/sessions/stop": ({ body }) => {
+      const session = sessionFor(body);
+      return { remind: settings2.saveReminder && store2.takeReminder(session.id, session.project) };
+    },
+    // Before compaction: is there anything the summary should carry over?
+    "POST /api/sessions/compact": ({ body }) => {
+      const session = sessionFor(body);
+      return { unsaved: settings2.saveReminder && store2.unsavedEdits(session.id, session.project) };
     },
     "POST /api/memory/save": ({ body }) => {
       const parsed = SaveMemorySchema.parse(body);
@@ -21664,7 +21751,7 @@ data: ${JSON.stringify(data)}
 var STREAMING = /* @__PURE__ */ Symbol("streaming");
 var MAX_BODY = 2 * 1024 * 1024;
 function readJson2(req) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve3, reject) => {
     let size = 0;
     const chunks = [];
     req.on("data", (c) => {
@@ -21677,7 +21764,7 @@ function readJson2(req) {
     req.on("end", () => {
       try {
         const v = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
-        resolve(v && typeof v === "object" && !Array.isArray(v) ? v : {});
+        resolve3(v && typeof v === "object" && !Array.isArray(v) ? v : {});
       } catch {
         reject(new HttpError(400, "invalid JSON"));
       }
@@ -21710,7 +21797,7 @@ function shutdown() {
   server.closeAllConnections();
   server.close(() => {
     store.close();
-    rmSync(paths.pid(), { force: true });
+    rmSync2(paths.pid(), { force: true });
     process.exit(0);
   });
   setTimeout(() => process.exit(0), 3e3).unref();

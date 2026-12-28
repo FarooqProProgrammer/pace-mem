@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "pace-mem": {
+      "command": "node",
+      "args": ["./scripts/mcp.mjs"],
+      "cwd": "."
+    }
+  }
+}

@@ -11,6 +11,7 @@ export const SettingsPatchSchema = z
     contextObservations: z.number().int().min(0).max(200),
     contextSummaries: z.number().int().min(0).max(20),
     redactSecrets: z.boolean(),
+    saveReminder: z.boolean(),
     skipTools: z.array(z.string().trim().min(1).max(120)).max(200),
     maxPayloadBytes: z.number().int().min(1_000).max(200_000),
     port: z.number().int().min(1024).max(65535),
