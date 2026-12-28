@@ -2,9 +2,9 @@
  * Installs pace-mem into Cursor: hooks in hooks.json, the MCP server in mcp.json.
  * Existing entries from other tools are preserved; only pace-mem's own are replaced.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, posix, win32 } from 'node:path';
+import { dirname, join, posix, resolve, win32 } from 'node:path';
 
 export const CURSOR_HOOKS: { event: string; timeout: number }[] = [
   { event: 'sessionStart', timeout: 30 },
@@ -112,6 +112,54 @@ function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+/** Lists the skill and agent files this installer wrote, so it only ever replaces or removes those. */
+const OWNED_LIST = '.pace-mem-files.json';
+
+/** Relative paths of the skill and agent files under `dir`. */
+function contentFiles(dir: string): string[] {
+  return ['skills', 'agents'].flatMap((sub) =>
+    existsSync(join(dir, sub))
+      ? readdirSync(join(dir, sub), { recursive: true, withFileTypes: true })
+          .filter((e) => e.isFile())
+          .map((e) => posix.join(...join(e.parentPath, e.name).slice(dir.length + 1).split(/[\\/]/)))
+      : [],
+  );
+}
+
+function copy(from: string, to: string): void {
+  if (resolve(from) === resolve(to)) return;
+  mkdirSync(dirname(to), { recursive: true });
+  copyFileSync(from, to);
+}
+
+/** Copies skills and agents into Cursor and the runtime folder. */
+function installContent(t: CursorTarget): void {
+  // Built layout keeps them beside `scripts/`; the runtime copy keeps them beside the scripts.
+  const source = [resolve(t.sourceDir, '..'), resolve(t.sourceDir)].find((d) => existsSync(join(d, 'skills')));
+  if (!source) return;
+  const listPath = join(t.cursorDir, OWNED_LIST);
+  const owned = new Set(readJson<{ files?: string[] }>(listPath).files ?? []);
+  for (const file of contentFiles(source)) {
+    copy(join(source, file), join(t.runtimeDir, file));
+    const to = join(t.cursorDir, file);
+    if (existsSync(to) && !owned.has(file)) continue;
+    copy(join(source, file), to);
+    owned.add(file);
+  }
+  writeFileSync(listPath, `${JSON.stringify({ files: [...owned] }, null, 2)}\n`);
+}
+
+function uninstallContent(cursorDir: string): void {
+  const listPath = join(cursorDir, OWNED_LIST);
+  for (const file of readJson<{ files?: string[] }>(listPath).files ?? []) {
+    rmSync(join(cursorDir, file), { force: true });
+    // Drop the skill's own folder if that left it empty.
+    const dir = dirname(join(cursorDir, file));
+    if (existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
+  }
+  rmSync(listPath, { force: true });
+}
+
 export function installCursor(t: CursorTarget): { hooksPath: string; mcpPath: string; others: string[] } {
   const hooksPath = join(t.cursorDir, 'hooks.json');
   const mcpPath = join(t.cursorDir, 'mcp.json');
@@ -128,6 +176,7 @@ export function installCursor(t: CursorTarget): { hooksPath: string; mcpPath: st
   mkdirSync(t.cursorDir, { recursive: true });
   writeJson(hooksPath, mergeHooks(hooks, t));
   writeJson(mcpPath, mergeMcp(mcp, t));
+  installContent(t);
   return { hooksPath, mcpPath, others: otherMemoryTools(hooks, mcp) };
 }
 
@@ -138,6 +187,7 @@ export function uninstallCursor(cursorDir: string): { hooksPath: string; mcpPath
   const mcp = readJson<McpFile>(mcpPath);
   if (existsSync(hooksPath)) writeJson(hooksPath, removeHooks(hooks));
   if (existsSync(mcpPath)) writeJson(mcpPath, removeMcp(mcp));
+  uninstallContent(cursorDir);
   return { hooksPath, mcpPath };
 }
 

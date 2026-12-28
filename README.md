@@ -1,6 +1,6 @@
 # pace-mem
 
-Persistent memory for Claude Code and Cursor. pace-mem gives new sessions an index of recent work, and the coding agent stores durable **observations** (decisions, bug fixes, discoveries, changes) itself through MCP tools (`save_memory`, `save_summary`). There is no separate compression model to configure.
+Persistent memory for Claude Code, Cursor, Codex, Gemini CLI and other MCP agents. pace-mem gives new sessions an index of recent work, and the coding agent stores durable **observations** (decisions, bug fixes, discoveries, changes) itself through MCP tools (`save_memory`, `save_summary`). There is no separate compression model to configure.
 
 - **Agent-written**: the session agent calls `save_memory` when it learns something worth keeping. Hooks only track the session and inject context.
 - **Cheap to recall**: new sessions get a compact index; details are fetched on demand through MCP (`search` → `timeline` → `get_observations`).
@@ -9,23 +9,42 @@ Persistent memory for Claude Code and Cursor. pace-mem gives new sessions an ind
 
 ## Install
 
-```bash
-# from a clone of this repo (or use the GitHub URL once it's pushed)
-claude plugin marketplace add D:/product/mem
-claude plugin install pace-mem@pace-mem
-```
+Clone this repository first. The built scripts are committed, so no `npm install` is needed. Node 22.13 or newer must be on `PATH`.
 
-Restart Claude Code. The worker starts automatically on the first session; open the dashboard at **http://127.0.0.1:37800**.
+| Agent | Install (from the clone) | Gets | Checked |
+|---|---|---|---|
+| Claude Code | `claude plugin marketplace add .` then `claude plugin install pace-mem@pace-mem` | hooks, MCP, skills, agents | plugin validator; loaded in a real session |
+| Codex CLI | `codex plugin marketplace add .` then `codex plugin add pace-mem@pace-mem` | hooks, MCP, skills | installed; hook scripts and MCP server run from the installed copy. Hooks not fired by Codex itself |
+| Gemini CLI | `gemini extensions install ./gemini` | hooks, MCP, skills, agents (a Gemini preview feature), `GEMINI.md` | installed; hook scripts and MCP server run from the installed copy. Hooks not fired by Gemini itself |
+| Cursor | `node plugin/scripts/cli.mjs cursor install` | hooks, MCP, skills, agents | installer covered by tests; not run inside Cursor |
+| Anything else | `node plugin/scripts/cli.mjs setup` | prints the MCP config and instructions to paste | |
+
+The worker starts automatically on the first session; open the dashboard at **http://127.0.0.1:37800**. After updating, run `node plugin/scripts/cli.mjs stop` so the next session starts the new worker. Codex may ask you to review the plugin's hooks before it runs them.
 
 ### Cursor
 
 ```bash
-npm install && npm run build            # only when working from source
-node plugin/scripts/cli.mjs cursor install            # all projects (~/.cursor)
+node plugin/scripts/cli.mjs cursor install                          # all projects (~/.cursor)
 node plugin/scripts/cli.mjs cursor install --project path/to/repo   # one project
 ```
 
-Or use **Integrations → Install in Cursor** in the dashboard. The installer copies the scripts to `~/.pace-mem/runtime`, merges five hooks (`sessionStart`, `beforeSubmitPrompt`, `postToolUse`, `stop`, `sessionEnd`) into Cursor's `hooks.json` and the MCP server into `mcp.json`, keeps other tools' entries, and saves the previous files as `*.pace-mem.bak`. Reload Cursor afterwards. `cursor uninstall` removes only pace-mem's entries.
+Or use **Integrations → Install in Cursor** in the dashboard. The installer copies the scripts to `~/.pace-mem/runtime`, merges five hooks into Cursor's `hooks.json` and the MCP server into `mcp.json`, keeps other tools' entries, and saves the previous files as `*.pace-mem.bak`. It also copies the skills and agents into `.cursor/skills` and `.cursor/agents`, never replacing a file you wrote. Reload Cursor afterwards. `cursor uninstall` removes only pace-mem's entries. Run it again after updating.
+
+There is also a Cursor plugin manifest (`.cursor-plugin/`), built from Cursor's public plugin repository but not yet tried in Cursor. Use either the plugin or the installer, not both.
+
+## Skills, agents and the save reminder
+
+| Skill | When |
+|---|---|
+| `mem-recall` | before starting work on existing code |
+| `mem-search` | looking for something done before |
+| `mem-save` | after a decision, fix or discovery |
+| `mem-handoff` | wrapping up or switching tasks |
+| `mem-review` | cleaning up stale or duplicate memories |
+
+Agents: `memory-researcher` searches history and returns a short answer; `memory-curator` writes memories from a report.
+
+**Save reminder.** If the agent edited files and nothing was saved for the project since, it is asked once, as it finishes, to save what matters. It is not asked again until something has been saved. Claude Code also carries unsaved learnings through compaction. Edits made through shell commands are not detected. Turn it off with `saveReminder` in Settings.
 
 Cursor and Claude Code share one database, so memories recorded in one editor show up in the other for the same project folder.
 
@@ -49,6 +68,8 @@ Claude Code ──hooks──▶ hook.mjs ──HTTP (2s, fire-and-forget)──
                                                                   │
    SessionStart      → GET  /api/context      ◀── index injected  │  SQLite + FTS5
    UserPromptSubmit  → POST /api/sessions/prompt                  │
+   PostToolUse(edit) → POST /api/events                           │
+   Stop              → POST /api/sessions/stop  ◀── remind? │
    SessionEnd        → POST /api/sessions/end                     │
                                                                   │
 Claude ──MCP (stdio)──▶ mcp.mjs ──HTTP──▶ /api/search, /api/timeline, /api/observations/batch
@@ -69,6 +90,7 @@ Use the dashboard's Settings tab, or edit `~/.pace-mem/settings.json` (all keys 
 | `contextObservations` | `40` | Observations listed at session start. |
 | `contextSummaries` | `3` | Summaries included at session start. |
 | `redactSecrets` | `true` | Regex-based secret redaction before storage. |
+| `saveReminder` | `true` | Ask the agent to save when it edited files and saved nothing. |
 | `skipTools` | see `src/shared/config.ts` | Tool names never recorded by hooks. |
 | `maxPayloadBytes` | `16000` | Per-field cap on stored memory text. |
 
@@ -110,7 +132,9 @@ npm run build       # bundles src/ into plugin/scripts/*.mjs (committed, so inst
 | `src/db/store.ts` | SQLite schema, queue operations, FTS5 search |
 | `src/mcp/server.ts` | MCP tools over stdio |
 | `src/cli/index.ts` | `pace-mem` CLI |
-| `plugin/` | What Claude Code installs: manifest, hooks, MCP config, skill, bundled scripts |
+| `content/` | Skills, agents and instructions, written once; `npm run build` copies them into the packages |
+| `plugin/` | Claude Code, Cursor and Codex package: manifests, hooks, MCP configs, bundled scripts |
+| `gemini/` | Gemini CLI extension, generated except its manifest and hooks |
 
 Run a worker against a scratch database: `PACE_MEM_DATA_DIR=/tmp/pm PACE_MEM_PORT=37899 PACE_MEM_LOG_STDOUT=1 node plugin/scripts/worker.mjs`.
 

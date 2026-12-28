@@ -7,7 +7,7 @@ var __export = (target, all) => {
 };
 
 // src/worker/main.ts
-import { rmSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
 
 // src/shared/config.ts
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -5578,7 +5578,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve2) {
+function isRecursive(inst, stack, resolve3) {
   const cached3 = recursive.get(inst);
   if (cached3 !== void 0)
     return cached3 ? PROVEN : NONE;
@@ -5588,7 +5588,7 @@ function isRecursive(inst, stack, resolve2) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve2);
+      const answer = isRecursive(child, stack, resolve3);
       if (answer > result)
         result = answer;
     }
@@ -5599,7 +5599,7 @@ function isRecursive(inst, stack, resolve2) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve2) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -5663,7 +5663,7 @@ function isRecursive(inst, stack, resolve2) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -20427,9 +20427,9 @@ import { join as join3 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/cli/cursor.ts
-import { copyFileSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync2, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { join as join2, posix, win32 } from "node:path";
+import { dirname, join as join2, posix, resolve as resolve2, win32 } from "node:path";
 var CURSOR_HOOKS = [
   { event: "sessionStart", timeout: 30 },
   { event: "beforeSubmitPrompt", timeout: 10 },
@@ -20497,6 +20497,41 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}
 `);
 }
+var OWNED_LIST = ".pace-mem-files.json";
+function contentFiles(dir) {
+  return ["skills", "agents"].flatMap(
+    (sub) => existsSync2(join2(dir, sub)) ? readdirSync(join2(dir, sub), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => posix.join(...join2(e.parentPath, e.name).slice(dir.length + 1).split(/[\\/]/))) : []
+  );
+}
+function copy(from, to) {
+  if (resolve2(from) === resolve2(to)) return;
+  mkdirSync2(dirname(to), { recursive: true });
+  copyFileSync(from, to);
+}
+function installContent(t) {
+  const source = [resolve2(t.sourceDir, ".."), resolve2(t.sourceDir)].find((d) => existsSync2(join2(d, "skills")));
+  if (!source) return;
+  const listPath = join2(t.cursorDir, OWNED_LIST);
+  const owned = new Set(readJson(listPath).files ?? []);
+  for (const file2 of contentFiles(source)) {
+    copy(join2(source, file2), join2(t.runtimeDir, file2));
+    const to = join2(t.cursorDir, file2);
+    if (existsSync2(to) && !owned.has(file2)) continue;
+    copy(join2(source, file2), to);
+    owned.add(file2);
+  }
+  writeFileSync(listPath, `${JSON.stringify({ files: [...owned] }, null, 2)}
+`);
+}
+function uninstallContent(cursorDir) {
+  const listPath = join2(cursorDir, OWNED_LIST);
+  for (const file2 of readJson(listPath).files ?? []) {
+    rmSync(join2(cursorDir, file2), { force: true });
+    const dir = dirname(join2(cursorDir, file2));
+    if (existsSync2(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
+  }
+  rmSync(listPath, { force: true });
+}
 function installCursor(t) {
   const hooksPath = join2(t.cursorDir, "hooks.json");
   const mcpPath = join2(t.cursorDir, "mcp.json");
@@ -20511,6 +20546,7 @@ function installCursor(t) {
   mkdirSync2(t.cursorDir, { recursive: true });
   writeJson(hooksPath, mergeHooks(hooks, t));
   writeJson(mcpPath, mergeMcp(mcp, t));
+  installContent(t);
   return { hooksPath, mcpPath, others: otherMemoryTools(hooks, mcp) };
 }
 function uninstallCursor(cursorDir) {
@@ -20520,6 +20556,7 @@ function uninstallCursor(cursorDir) {
   const mcp = readJson(mcpPath);
   if (existsSync2(hooksPath)) writeJson(hooksPath, removeHooks(hooks));
   if (existsSync2(mcpPath)) writeJson(mcpPath, removeMcp(mcp));
+  uninstallContent(cursorDir);
   return { hooksPath, mcpPath };
 }
 function cursorStatus(cursorDir) {
@@ -21714,7 +21751,7 @@ data: ${JSON.stringify(data)}
 var STREAMING = /* @__PURE__ */ Symbol("streaming");
 var MAX_BODY = 2 * 1024 * 1024;
 function readJson2(req) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     let size = 0;
     const chunks = [];
     req.on("data", (c) => {
@@ -21727,7 +21764,7 @@ function readJson2(req) {
     req.on("end", () => {
       try {
         const v = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
-        resolve2(v && typeof v === "object" && !Array.isArray(v) ? v : {});
+        resolve3(v && typeof v === "object" && !Array.isArray(v) ? v : {});
       } catch {
         reject(new HttpError(400, "invalid JSON"));
       }
@@ -21760,7 +21797,7 @@ function shutdown() {
   server.closeAllConnections();
   server.close(() => {
     store.close();
-    rmSync(paths.pid(), { force: true });
+    rmSync2(paths.pid(), { force: true });
     process.exit(0);
   });
   setTimeout(() => process.exit(0), 3e3).unref();

@@ -120,3 +120,46 @@ describe('cursor installer', () => {
     expect(readFileSync(join(root, 'hooks.json'), 'utf8')).toBe('{ broken');
   });
 });
+
+describe('cursor installer: skills and agents', () => {
+  const setup = () => {
+    const root = mkdtempSync(join(tmpdir(), 'pace-mem-cursor-'));
+    const sourceDir = join(root, 'plugin', 'scripts');
+    mkdirSync(sourceDir, { recursive: true });
+    for (const f of ['hook.mjs', 'worker.mjs', 'mcp.mjs', 'cli.mjs']) writeFileSync(join(sourceDir, f), '// built');
+    for (const skill of ['mem-save', 'mem-recall']) {
+      mkdirSync(join(root, 'plugin', 'skills', skill), { recursive: true });
+      writeFileSync(join(root, 'plugin', 'skills', skill, 'SKILL.md'), `ours ${skill}`);
+    }
+    mkdirSync(join(root, 'plugin', 'agents'));
+    writeFileSync(join(root, 'plugin', 'agents', 'memory-curator.md'), 'ours curator');
+    const cursorDir = join(root, '.cursor');
+    const runtimeDir = join(root, 'runtime');
+    return { cursorDir, runtimeDir, sourceDir, nodePath: process.execPath, platform: process.platform };
+  };
+  const at = (dir: string, ...p: string[]) => join(dir, ...p);
+
+  it('copies them, updates its own copies, and removes them again', () => {
+    const t = setup();
+    installCursor(t);
+    expect(readFileSync(at(t.cursorDir, 'skills', 'mem-save', 'SKILL.md'), 'utf8')).toBe('ours mem-save');
+    expect(readFileSync(at(t.cursorDir, 'agents', 'memory-curator.md'), 'utf8')).toBe('ours curator');
+    // The dashboard installs from the runtime copy, so it must carry them too.
+    installCursor({ ...t, sourceDir: t.runtimeDir });
+    expect(existsSync(at(t.runtimeDir, 'skills', 'mem-recall', 'SKILL.md'))).toBe(true);
+    uninstallCursor(t.cursorDir);
+    expect(existsSync(at(t.cursorDir, 'skills', 'mem-save'))).toBe(false);
+    expect(existsSync(at(t.cursorDir, 'agents', 'memory-curator.md'))).toBe(false);
+  });
+
+  it("never overwrites or removes a file it did not write", () => {
+    const t = setup();
+    mkdirSync(at(t.cursorDir, 'skills', 'mem-save'), { recursive: true });
+    writeFileSync(at(t.cursorDir, 'skills', 'mem-save', 'SKILL.md'), 'mine');
+    installCursor(t);
+    installCursor(t);
+    expect(readFileSync(at(t.cursorDir, 'skills', 'mem-save', 'SKILL.md'), 'utf8')).toBe('mine');
+    uninstallCursor(t.cursorDir);
+    expect(readFileSync(at(t.cursorDir, 'skills', 'mem-save', 'SKILL.md'), 'utf8')).toBe('mine');
+  });
+});

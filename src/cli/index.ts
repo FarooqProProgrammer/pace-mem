@@ -6,7 +6,7 @@ import { dataDir, loadSettings, paths, workerUrl } from '../shared/config.js';
 import { ensureWorker, isHealthy, request } from '../shared/worker-client.js';
 import { cursorStatus, installCursor, uninstallCursor, userCursorDir } from './cursor.js';
 
-const HELP = `pace-mem — persistent memory for Claude Code and Cursor
+const HELP = `pace-mem — persistent memory for coding agents
 
 Usage:
   pace-mem start                 Start the background worker
@@ -17,6 +17,7 @@ Usage:
   pace-mem context [project]     Print the context injected at session start
   pace-mem logs [lines]          Tail the worker log
   pace-mem viewer                Print the web viewer URL
+  pace-mem setup                 MCP config and instructions for any other agent
 
   pace-mem cursor install [--project <dir>]    Add hooks + MCP server to Cursor (all projects, or one)
   pace-mem cursor uninstall [--project <dir>]  Remove them again
@@ -131,6 +132,13 @@ async function main(): Promise<void> {
     }
     case 'cursor':
       return cursorCommand(args);
+    case 'setup': {
+      const mcp = fileURLToPath(new URL('./mcp.mjs', import.meta.url));
+      console.log('Add this MCP server to your agent:\n');
+      console.log(JSON.stringify({ mcpServers: { 'pace-mem': { command: process.execPath, args: [mcp] } } }, null, 2));
+      console.log("\nThen add this to the project's AGENTS.md (or your agent's rules file):\n");
+      return console.log(readFileSync(new URL('../instructions.md', import.meta.url), 'utf8'));
+    }
     case 'viewer':
       return console.log(workerUrl('/'));
     default:
